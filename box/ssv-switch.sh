@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
 # Choose which SSV6051 driver LibreELEC loads at boot (runs on the box).
 #
 #   ssv-switch.sh vendor     802.11n vendor-derived driver (ssv6051.ko)

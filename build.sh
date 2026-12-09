@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Build the SSV6051 Wi-Fi kernel modules for a given LibreELEC release.
 #
 #   ./build.sh <libreelec-ref> [--config FILE]

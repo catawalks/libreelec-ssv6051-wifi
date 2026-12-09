@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Copy built SSV6051 modules, firmware and config to a LibreELEC box over SSH.
 #
 #   ./stage.sh <box-address> [--driver vendor|fallback] [--dist DIR]

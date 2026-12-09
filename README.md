@@ -131,3 +131,8 @@ at build time, at pinned revisions, from:
 The firmware image `ssv6051-sw.bin` comes from the `ssv6xxx` repository. The
 drivers and firmware carry their own licenses; check them before redistributing
 built binaries.
+
+## License
+
+The scripts and configuration files in this repository are licensed under the
+GNU General Public License, version 2 only (`GPL-2.0-only`); see [LICENSE](LICENSE).
