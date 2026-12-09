@@ -1,0 +1,133 @@
+# SSV6051 Wi-Fi on LibreELEC (X96 Mini / Amlogic S905W)
+
+Build scripts that make the on-board **SSV6051P** Wi-Fi chip (SDIO ID `3030:3030`)
+work on official, unmodified **LibreELEC** images for Amlogic boxes such as the
+X96 Mini, and keep it working across LibreELEC updates.
+
+LibreELEC ships no driver for this chip and the box cannot compile anything
+itself. These scripts cross-compile two community drivers against the exact
+kernel of a given LibreELEC release and install them through LibreELEC's
+kernel-overlay mechanism under `/storage`. The system image is not modified.
+
+| Driver | Module | Mode | Measured on an X96 Mini* |
+|---|---|---|---|
+| Vendor-derived (default) | `ssv6051.ko` | 802.11n, 2.4 GHz | ~19 Mbit/s down, ~20 Mbit/s up |
+| mac80211 rewrite (fallback) | `ssv6xxx.ko` | 802.11b/g, 2.4 GHz | ~10 Mbit/s down, ~14 Mbit/s up |
+
+\* LibreELEC 12.2.1 (kernel 6.16.0-rc3), signal about -30 dBm, short HTTP
+transfers bound to the Wi-Fi interface. Ethernet on the same box: ~75 Mbit/s.
+
+## Status
+
+Tested on one X96 Mini (S905W, reported as "P281") with LibreELEC 12.2.1:
+both drivers load at boot, auto-join a saved WPA2 network and survive reboots.
+Not yet tested: other boards, other LibreELEC releases, AP/hotspot mode, long
+soak runs, and an actual LibreELEC version update using a pre-staged module.
+
+## Requirements
+
+- A build machine: x86-64 Linux or WSL 2 with
+  `build-essential gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev git wget xz-utils patch kmod`
+- About 3 GB of disk space per kernel version.
+- Key-based SSH access to the box as `root`, over Ethernet for the first install.
+
+## Usage
+
+Build for the LibreELEC release the box runs (a tag or commit of LibreELEC.tv):
+
+```sh
+./build.sh 12.2.1
+```
+
+Copy everything to the box and select the boot driver:
+
+```sh
+./stage.sh 192.168.1.50 --driver vendor
+```
+
+Reboot the box, then join a network once (LibreELEC settings, or `connmanctl`
+over SSH: `agent on`, `scan wifi`, `services`, `connect <service>`).
+
+On the box, switch drivers with:
+
+```sh
+/storage/ssv-overlay/ssv-switch.sh fallback   # or: vendor, status
+```
+
+## Surviving a LibreELEC update
+
+A kernel module only loads on the exact kernel it was built for, so a LibreELEC
+update that changes the kernel would otherwise leave the box without Wi-Fi.
+Modules for several kernels can be staged side by side, so do this **before**
+updating:
+
+```sh
+./build.sh <new-release-tag>
+./stage.sh <box-address>
+```
+
+Then update LibreELEC. The new kernel finds its module on first boot. Keep
+LibreELEC's automatic updates off so an update cannot arrive before its module.
+If the new release keeps the same kernel release string, `build.sh` still
+rebuilds against that release's patches and config.
+
+## What gets installed on the box
+
+| Path | Purpose |
+|---|---|
+| `/storage/ssv-overlay/drivers/<kernel>/` | both modules for each staged kernel |
+| `/storage/ssv-overlay/lib/modules/<kernel>/updates/` | the selected boot driver |
+| `/storage/ssv-overlay/lib/firmware/` | chip firmware and the vendor driver's config |
+| `/storage/.cache/kernel-overlays/50-ssv6051.conf` | registers the overlay |
+| `/storage/.config/iwd/main.conf` | tells iwd to keep the driver's default interface |
+| `/storage/.config/system.d/iwd.service.d/` | points iwd at that config; persists its known networks |
+
+To remove everything, delete those paths and reboot.
+
+## How it works, and what had to be fixed
+
+- **Matching the kernel.** `build.sh` checks out LibreELEC.tv at the requested
+  ref, reads the kernel version and checksum from `packages/linux/package.mk`,
+  applies the same patch directories and kernel config LibreELEC uses, and runs
+  `modules_prepare`. LibreELEC kernels have `CONFIG_MODVERSIONS` and module
+  signing off, so a module with the right vermagic loads. The script stops if a
+  future release turns either on.
+- **API backport.** Both drivers target kernel 6.17+, where mac80211's
+  `config()` and `set_rts_threshold()` take an extra `int radio_idx`. For older
+  kernels the script strips that argument.
+- **iwd interface creation.** LibreELEC uses iwd, which deletes a driver's
+  default interface and creates its own. With the vendor driver this failed at
+  boot with `NEW_INTERFACE failed: Too many open files in system`. The installed
+  `main.conf` makes iwd keep the default interface.
+- **Auto-connect after reboot.** iwd stores known networks in `/var/lib/iwd`,
+  a RAM disk on LibreELEC. After a reboot it had nothing to reconnect to, and
+  with Ethernet connected ConnMan did not start a Wi-Fi connection either. A
+  systemd drop-in binds that directory to `/storage/.cache/iwd`. This means
+  Wi-Fi passphrases are also stored there.
+- **Vendor driver config.** `ssv6051-wifi.cfg` is adjusted for LibreELEC: the
+  Android firmware path is removed so the kernel firmware loader is used, and
+  the MAC fallback file is moved under `/storage`.
+
+## Known limitations
+
+- 2.4 GHz only; the chip has no 5 GHz radio.
+- With `stage.sh` the symbol check only runs when a staged module matches the
+  running kernel. A module pre-staged for a future kernel is first exercised on
+  the boot after the update, so keep Ethernet available for that boot.
+- `build.sh` evaluates the kernel version table from LibreELEC's `package.mk`
+  as shell code. Only point it at the official LibreELEC repository.
+
+## Credits
+
+This repository contains only build and install glue. The drivers are fetched
+at build time, at pinned revisions, from:
+
+- [rayhanorigin/SV6051-SV6051P-WiFi-driver-for-Amlogic-S905W-X96-Mini-with-DKMS-support.](https://github.com/rayhanorigin/SV6051-SV6051P-WiFi-driver-for-Amlogic-S905W-X96-Mini-with-DKMS-support.)
+  — vendor driver packaged for the X96 Mini, based on Armbian's Rockchip
+  patches, including the SDIO slow-clock fix found by @lukas-kuna.
+- [eloirotava/ssv6xxx](https://github.com/eloirotava/ssv6xxx) — a from-scratch
+  mac80211 driver for the SSV6051 and SSV6256.
+
+The firmware image `ssv6051-sw.bin` comes from the `ssv6xxx` repository. The
+drivers and firmware carry their own licenses; check them before redistributing
+built binaries.
