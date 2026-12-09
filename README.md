@@ -5,18 +5,26 @@ work on official, unmodified **LibreELEC** images for Amlogic boxes such as the
 X96 Mini, and keep it working across LibreELEC updates.
 
 LibreELEC ships no driver for this chip and the box cannot compile anything
-itself. These scripts cross-compile two community drivers against the exact
+itself. These scripts cross-compile three community drivers against the exact
 kernel of a given LibreELEC release and install them through LibreELEC's
 kernel-overlay mechanism under `/storage`. The system image is not modified.
 
-| Driver | Module | Mode | 12.2.1 (kernel 6.16)* | 13.0 beta (kernel 7.3)* |
-|---|---|---|---|---|
-| Vendor-derived (default) | `ssv6051.ko` | 802.11n, 2.4 GHz | ~19 down, ~20 up | ~15 down, ~18 up |
-| mac80211 rewrite (fallback) | `ssv6xxx.ko` | 802.11b/g, 2.4 GHz | ~10 down, ~14 up | ~11 down, ~12 up† |
+| Driver | `ssv-switch.sh` name | Module | Mode | 12.2.1 (kernel 6.16)* | 13.0 beta (kernel 7.3)* |
+|---|---|---|---|---|---|
+| ssvwrap (default) | `ssvwrap` | `ssvwrap.ko` | 802.11n, 2.4 GHz | builds, not tested | ~20 down, ~18 up‡ |
+| Vendor-derived | `vendor` | `ssv6051.ko` | 802.11n, 2.4 GHz | ~19 down, ~20 up | ~15 down, ~18 up |
+| mac80211 rewrite | `fallback` | `ssv6xxx.ko` | 802.11b/g, 2.4 GHz | ~10 down, ~14 up | ~11 down, ~12 up† |
 
 \* Mbit/s, measured on an X96 Mini with signal about -30 dBm, using short HTTP
 transfers bound to the Wi-Fi interface. Ethernet on the same box: ~75 Mbit/s.
 † Median of the transfers that did not stall; see Known limitations.
+‡ 2 of 8 downloads stalled at the start; over about an hour, 0 ping loss and
+no block-ack errors or disconnects. Box↔PC copies over SSH on the LAN ran at
+15–20 Mbit/s with no stalls.
+
+ssvwrap is the default because it was the only driver still healthy after an
+hour on 13.0 beta: the vendor-derived driver degraded once after about 35
+minutes there (see Known limitations).
 
 ## Status
 
@@ -26,15 +34,17 @@ Tested on one X96 Mini (S905W, reported as "P281"):
   network and survive reboots.
 - **Update 12.2.1 → 13.0 beta (12.95.1):** modules for kernel 7.3.4 were built
   from the LibreELEC repository and staged before updating. After the update
-  the box booted straight onto Wi-Fi with no further action. Both drivers were
-  then cold-boot tested on 13.0 beta.
+  the box booted straight onto Wi-Fi with no further action. All three drivers
+  were then cold-boot tested on 13.0 beta.
+- **ssvwrap** has only been run on 13.0 beta (kernel 7.3.4). It builds for
+  12.2.1 but has not been loaded there.
 
 Not yet tested: other boards, AP/hotspot mode and long soak runs.
 
 ## Requirements
 
 - A build machine: x86-64 Linux or WSL 2 with
-  `build-essential gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev git wget xz-utils patch kmod`
+  `build-essential gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev git wget xz-utils patch zstd kmod`
 - About 3 GB of disk space per kernel version.
 - Key-based SSH access to the box as `root`, over Ethernet for the first install.
 
@@ -49,7 +59,7 @@ Build for the LibreELEC release the box runs (a tag or commit of LibreELEC.tv):
 Copy everything to the box and select the boot driver:
 
 ```sh
-./stage.sh 192.168.1.50 --driver vendor
+./stage.sh 192.168.1.50 --driver ssvwrap
 ```
 
 Reboot the box, then join a network once (LibreELEC settings, or `connmanctl`
@@ -58,7 +68,7 @@ over SSH: `agent on`, `scan wifi`, `services`, `connect <service>`).
 On the box, switch drivers with:
 
 ```sh
-/storage/ssv-overlay/ssv-switch.sh fallback   # or: vendor, status
+/storage/ssv-overlay/ssv-switch.sh vendor   # or: ssvwrap, fallback, status
 ```
 
 ## Surviving a LibreELEC update
@@ -102,7 +112,7 @@ Point `CROSS_COMPILE` at a matching toolchain if you have one.
 
 | Path | Purpose |
 |---|---|
-| `/storage/ssv-overlay/drivers/<kernel>/` | both modules for each staged kernel |
+| `/storage/ssv-overlay/drivers/<kernel>/` | all three modules for each staged kernel |
 | `/storage/ssv-overlay/lib/modules/<kernel>/updates/` | the selected boot driver |
 | `/storage/ssv-overlay/lib/firmware/` | chip firmware and the vendor driver's config |
 | `/storage/.cache/kernel-overlays/50-ssv6051.conf` | registers the overlay |
@@ -119,11 +129,18 @@ To remove everything, delete those paths and reboot.
   `modules_prepare`. LibreELEC kernels have `CONFIG_MODVERSIONS` and module
   signing off, so a module with the right vermagic loads. The script stops if a
   future release turns either on.
-- **API backport.** Both drivers target kernel 6.17+, where mac80211's
+- **API backport.** All three drivers target kernel 6.17+, where mac80211's
   `config()` and `set_rts_threshold()` take an extra `int radio_idx`. For older
   kernels the script strips that argument. Kernel 7.x removed `strncpy()`; the
   vendor driver's four uses copy NUL-terminated paths into a zeroed struct, so
   the script replaces them with `strscpy()`.
+- **ssvwrap firmware.** ssvwrap starts the vendor driver from a kernel worker
+  thread. On LibreELEC those threads still see the initramfs root, where
+  `/storage` and `/lib/firmware` do not exist, so its file reads failed
+  (`filp_open`, probe error -12). `build.sh` builds it with `EMBUTIR=1`, which
+  embeds the firmware and the LibreELEC-adjusted `.cfg` in the module. The
+  resulting `ssvwrap.ko` contains iComm's firmware: build it for your own box
+  and do not redistribute it.
 - **iwd interface creation.** LibreELEC uses iwd, which deletes a driver's
   default interface and creates its own. With the vendor driver this failed at
   boot with `NEW_INTERFACE failed: Too many open files in system`. The installed
@@ -144,6 +161,14 @@ To remove everything, delete those paths and reboot.
   and the next one runs at full speed. Seen with both drivers (vendor driver
   twice in about 25 transfers on 12.2.1; fallback driver three times in 8 on
   13.0 beta), on a busy 2.4 GHz channel. The cause is not known yet.
+- On 13.0 beta the vendor-derived driver degraded once after about 35 minutes
+  (271 block-ack errors in the log, 50% ping loss and ~1 s round trips).
+  Because the box answers LAN traffic over Wi-Fi when it is up, SSH to the
+  Ethernet address went down too; unloading the module brought it back.
+  Observed once, not yet repeated.
+- ssvwrap's idle encryption threads trigger kernel "hung task" warnings and
+  keep the load average near 5 while the CPU is about 90% idle. This looks
+  cosmetic but has not been proven harmless.
 - Updating from 12.x (device `AMLGX`) to 13.x (device `Amlogic`) needs
   `touch /storage/.update/.nocompat` before rebooting into the update, because
   LibreELEC renamed the device.
@@ -161,10 +186,13 @@ at build time, at pinned revisions, from:
 - [rayhanorigin/SV6051-SV6051P-WiFi-driver-for-Amlogic-S905W-X96-Mini-with-DKMS-support.](https://github.com/rayhanorigin/SV6051-SV6051P-WiFi-driver-for-Amlogic-S905W-X96-Mini-with-DKMS-support.)
   — vendor driver packaged for the X96 Mini, based on Armbian's Rockchip
   patches, including the SDIO slow-clock fix found by @lukas-kuna.
+- [eloirotava/ssvwrap](https://github.com/eloirotava/ssvwrap) — the original
+  iComm SSV6051/SSV6x5x drivers, unmodified, wrapped for current kernels.
 - [eloirotava/ssv6xxx](https://github.com/eloirotava/ssv6xxx) — a from-scratch
   mac80211 driver for the SSV6051 and SSV6256.
 
-The firmware image `ssv6051-sw.bin` comes from the `ssv6xxx` repository. The
+The firmware images `ssv6051-sw.bin` and `ssv6x5x-sw.bin` come from the
+`ssv6xxx` repository. The
 drivers and firmware carry their own licenses; check them before redistributing
 built binaries.
 

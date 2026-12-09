@@ -16,7 +16,9 @@
 #   JOBS     parallel make jobs                              (default: nproc)
 #   CROSS_COMPILE  toolchain prefix                          (default aarch64-linux-gnu-)
 #
-# Result: $OUT/<kernel release>/{ssv6051.ko,ssv6xxx.ko,BUILDINFO} and $OUT/firmware/.
+# Result: $OUT/<kernel release>/{ssvwrap.ko,ssv6051.ko,ssv6xxx.ko,BUILDINFO} and $OUT/firmware/.
+# ssvwrap.ko has iComm's firmware embedded: build it for your own box, do not
+# redistribute it.
 # Runs on any x86-64 Linux (including WSL 2) with an aarch64 cross toolchain.
 set -euo pipefail
 
@@ -33,6 +35,8 @@ VENDOR_URL="https://github.com/rayhanorigin/SV6051-SV6051P-WiFi-driver-for-Amlog
 VENDOR_REV=e3469b9f8f876ec0c14cb08819f4220a45969d62
 REWRITE_URL=https://github.com/eloirotava/ssv6xxx.git
 REWRITE_REV=6f740973a6513b10b2a15fc527d0d5e80772dbd7
+SSVWRAP_URL=https://github.com/eloirotava/ssvwrap.git
+SSVWRAP_REV=8d09295ac2da9beeaca2fdd7561a453367ea7394
 
 export ARCH=arm64 CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
 
@@ -43,7 +47,7 @@ REF=""; USER_CONFIG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --config) USER_CONFIG=$(readlink -f "$2"); shift 2 ;;
-    -h|--help) sed -n '3,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,23p' "$0"; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) REF=$1; shift ;;
   esac
@@ -51,9 +55,9 @@ done
 [ -n "$REF" ] || die "usage: $0 <libreelec-ref> [--config FILE]"
 [ -z "$USER_CONFIG" ] || [ -f "$USER_CONFIG" ] || die "config file not found: $USER_CONFIG"
 
-for t in ${CROSS_COMPILE}gcc make bc bison flex git wget patch sha256sum; do
+for t in ${CROSS_COMPILE}gcc make bc bison flex git wget patch sha256sum zstd; do
   command -v $t >/dev/null || die "missing '$t'. On Debian/Ubuntu:
-  sudo apt-get install build-essential gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev git wget xz-utils patch"
+  sudo apt-get install build-essential gcc-aarch64-linux-gnu bc bison flex libssl-dev libelf-dev git wget xz-utils patch zstd"
 done
 
 mkdir -p "$WORK/dl" "$WORK/src" "$OUT"
@@ -229,6 +233,30 @@ sed -e 's|^firmware_path = .*|#firmware_path = (unset: ssv6051-sw.bin is loaded 
     -e 's|^mac_output_path = .*|mac_output_path = /storage/.cache/ssv6051-wifimac|' \
     "$B/ssv6051/firmware/ssv6051-wifi.cfg" > "$OUT/firmware/ssv6051-wifi.cfg"
 
+say "Building ssvwrap (802.11n, original iComm driver in a modern-kernel wrapper)"
+fetch_rev "$WORK/src/ssvwrap" "$SSVWRAP_URL" "$SSVWRAP_REV"
+cp -r "$WORK/src/ssvwrap" "$B/ssvwrap"; rm -rf "$B/ssvwrap/.git" "$B/ssvwrap/out"
+if needs_radio_idx_backport; then
+  sed -i 's/(struct ieee80211_hw \*hw, int radio_idx, u32 /(struct ieee80211_hw *hw, u32 /' \
+    "$B/ssvwrap/w51/compat/compat.c" "$B/ssvwrap/w65/compat/compat.c"
+  echo "applied radio_idx backport"
+fi
+# ssvwrap starts the vendor driver from a kernel worker thread. On LibreELEC those
+# threads still see the initramfs root, where /storage and /lib/firmware do not
+# exist, so reading the firmware and .cfg from files fails (filp_open, probe -12).
+# Embed them in the module instead (EMBUTIR=1); same LibreELEC .cfg changes as above.
+FW=$B/ssvwrap-fw; mkdir -p "$FW"
+cp "$OUT/firmware/ssv6051-sw.bin" "$FW/"
+cp "$B/ssv6xxx/ssv6256/ssv6x5x-sw.bin" "$FW/"
+cp "$B/ssvwrap/w65/config/ssv6x5x-wifi.cfg" "$FW/"
+sed -e 's|^firmware_path = .*|#firmware_path = (unset: firmware is embedded in ssvwrap.ko)|' \
+    -e 's|^mac_output_path = .*|mac_output_path = /storage/.cache/ssv6051-wifimac|' \
+    "$B/ssvwrap/w51/config/ssv6051-wifi.cfg" > "$FW/ssv6051-wifi.cfg"
+make -C "$B/ssvwrap" KDIR="$K" OUT="$B/ssvwrap/out" EMBUTIR=1 FWDIR="$FW" -j"$JOBS" \
+  >"$B/ssvwrap/build.log" 2>&1 \
+  || { grep -E ' error' -A5 "$B/ssvwrap/build.log" | head -60; die "build failed, full log: $B/ssvwrap/build.log"; }
+cp "$B/ssvwrap/out/mod/ssvwrap-s.ko" "$D/ssvwrap.ko"
+
 for m in "$D"/*.ko; do
   vm=$(modinfo -F vermagic "$m")
   [ "${vm%% *}" = "$KREL" ] || die "$m has vermagic '$vm', expected $KREL"
@@ -246,6 +274,7 @@ kernel_config=${USER_CONFIG:-repo}
 compiler=$(${CROSS_COMPILE}gcc --version | head -1)
 ssv6051_vendor_rev=$VENDOR_REV
 ssv6xxx_rewrite_rev=$REWRITE_REV
+ssvwrap_rev=$SSVWRAP_REV (firmware embedded)
 built=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
 

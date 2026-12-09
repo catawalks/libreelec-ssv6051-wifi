@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copy built SSV6051 modules, firmware and config to a LibreELEC box over SSH.
 #
-#   ./stage.sh <box-address> [--driver vendor|fallback] [--dist DIR]
+#   ./stage.sh <box-address> [--driver ssvwrap|vendor|fallback] [--dist DIR]
 #
 # Every kernel version found under dist/ is staged side by side, so you can
 # build for the release you are about to install, stage it, and only then
 # update: the new kernel finds its module on first boot.
 #
 # --driver   which driver to load at boot. Default: keep the box's current
-#            choice, or "vendor" on a first install.
+#            choice, or "ssvwrap" on a first install.
 #
 # Needs key-based SSH access as root. Nothing is loaded or rebooted.
 set -euo pipefail
@@ -24,9 +24,9 @@ while [ $# -gt 0 ]; do
     *) HOST=$1; shift ;;
   esac
 done
-[ -n "$HOST" ] || { echo "usage: $0 <box-address> [--driver vendor|fallback] [--dist DIR]" >&2; exit 1; }
+[ -n "$HOST" ] || { echo "usage: $0 <box-address> [--driver ssvwrap|vendor|fallback] [--dist DIR]" >&2; exit 1; }
 case "$HOST" in *@*) ;; *) HOST=root@$HOST ;; esac
-case "$DRIVER" in ""|vendor|fallback) ;; *) echo "--driver must be vendor or fallback" >&2; exit 1 ;; esac
+case "$DRIVER" in ""|ssvwrap|vendor|fallback) ;; *) echo "--driver must be ssvwrap, vendor or fallback" >&2; exit 1 ;; esac
 SSH="ssh -o BatchMode=yes -o ConnectTimeout=8 $HOST"
 
 kvers=()
@@ -54,7 +54,7 @@ echo "box kernel: $RUNNING    staging: ${kvers[*]}"
 # --no-same-owner/-o: files become root's; existing directories keep their modes.
 tar -C "$T" --owner=0 --group=0 -cf - . | $SSH 'tar -C /storage -xof - && chmod 700 /storage/.cache/iwd && rm -f /storage/.cache/kernel-overlays/50-ssv6xxx.conf'
 
-$SSH "D='$DRIVER'; [ -n \"\$D\" ] || D=\$(cat /storage/ssv-overlay/selected 2>/dev/null || echo vendor); /storage/ssv-overlay/ssv-switch.sh \$D && systemctl daemon-reload && /storage/ssv-overlay/ssv-switch.sh status"
+$SSH "D='$DRIVER'; [ -n \"\$D\" ] || D=\$(cat /storage/ssv-overlay/selected 2>/dev/null || echo ssvwrap); /storage/ssv-overlay/ssv-switch.sh \$D && systemctl daemon-reload && /storage/ssv-overlay/ssv-switch.sh status"
 
 # If we staged a module for the kernel that is running right now, check that every
 # symbol it needs exists there. This catches a config/ABI mismatch before a reboot does.
