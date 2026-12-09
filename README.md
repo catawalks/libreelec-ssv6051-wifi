@@ -71,6 +71,26 @@ LibreELEC's automatic updates off so an update cannot arrive before its module.
 If the new release keeps the same kernel release string, `build.sh` still
 rebuilds against that release's patches and config.
 
+LibreELEC 13 merges the `AMLGX` device into a single `Amlogic` device, so
+build for it with:
+
+```sh
+DEVICE=Amlogic ./build.sh <13.x-tag>
+```
+
+After the update, rebuild from the kernel config the box actually runs and
+re-stage. This also runs the symbol check against the new kernel:
+
+```sh
+scp root@<box-address>:/proc/config.gz box-config.gz
+./build.sh <new-release-tag> --config box-config.gz   # add DEVICE=Amlogic for 13.x
+./stage.sh <box-address>
+```
+
+`build.sh` warns when your cross compiler's major version differs from the
+GCC LibreELEC used for that release (12.2 uses GCC 13, 13.x uses GCC 16).
+Point `CROSS_COMPILE` at a matching toolchain if you have one.
+
 ## What gets installed on the box
 
 | Path | Purpose |
@@ -94,7 +114,9 @@ To remove everything, delete those paths and reboot.
   future release turns either on.
 - **API backport.** Both drivers target kernel 6.17+, where mac80211's
   `config()` and `set_rts_threshold()` take an extra `int radio_idx`. For older
-  kernels the script strips that argument.
+  kernels the script strips that argument. Kernel 7.x removed `strncpy()`; the
+  vendor driver's four uses copy NUL-terminated paths into a zeroed struct, so
+  the script replaces them with `strscpy()`.
 - **iwd interface creation.** LibreELEC uses iwd, which deletes a driver's
   default interface and creates its own. With the vendor driver this failed at
   boot with `NEW_INTERFACE failed: Too many open files in system`. The installed
@@ -111,6 +133,11 @@ To remove everything, delete those paths and reboot.
 ## Known limitations
 
 - 2.4 GHz only; the chip has no 5 GHz radio.
+- The vendor driver occasionally stalls a single transfer for around 30
+  seconds (seen twice in about 25 test transfers); the next one runs at full
+  speed. Not investigated yet.
+- LibreELEC 13 (tested as the 12.95.1 beta, kernel 7.3.4): both drivers
+  compile, but they have not been run on a box with that release.
 - With `stage.sh` the symbol check only runs when a staged module matches the
   running kernel. A module pre-staged for a future kernel is first exercised on
   the boot after the update, so keep Ethernet available for that boot.

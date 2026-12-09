@@ -14,6 +14,7 @@
 #   PROJECT  LibreELEC project                               (default Amlogic)
 #   DEVICE   LibreELEC device                                (default AMLGX)
 #   JOBS     parallel make jobs                              (default: nproc)
+#   CROSS_COMPILE  toolchain prefix                          (default aarch64-linux-gnu-)
 #
 # Result: $OUT/<kernel release>/{ssv6051.ko,ssv6xxx.ko,BUILDINFO} and $OUT/firmware/.
 # Runs on any x86-64 Linux (including WSL 2) with an aarch64 cross toolchain.
@@ -33,7 +34,7 @@ VENDOR_REV=e3469b9f8f876ec0c14cb08819f4220a45969d62
 REWRITE_URL=https://github.com/eloirotava/ssv6xxx.git
 REWRITE_REV=6f740973a6513b10b2a15fc527d0d5e80772dbd7
 
-export ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu-
+export ARCH=arm64 CROSS_COMPILE=${CROSS_COMPILE:-aarch64-linux-gnu-}
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 say() { echo; echo "==> $*"; }
@@ -74,6 +75,11 @@ fetch_rev "$LE" "$LE_URL" "$REF"
 LE_SHA=$(git -C "$LE" rev-parse HEAD)
 echo "commit $LE_SHA"
 
+if [ ! -d "$LE/projects/$PROJECT/devices/$DEVICE" ]; then
+  die "device '$DEVICE' does not exist in $PROJECT at '$REF'. Available: $(ls "$LE/projects/$PROJECT/devices" 2>/dev/null | tr '\n' ' ')
+  (LibreELEC 13 merged AMLGX into 'Amlogic': run with DEVICE=Amlogic)"
+fi
+
 # Which kernel flavour does this project/device use?
 LINUX=""
 for f in "$LE/projects/$PROJECT/options" "$LE/projects/$PROJECT/devices/$DEVICE/options"; do
@@ -89,6 +95,16 @@ eval "$(sed -n '/^case "\?\${\?LINUX}\?"\? in/,/^esac/p' "$LE/packages/linux/pac
 [ -n "$PKG_VERSION" ] && [ -n "$PKG_URL" ] || die "could not parse kernel version from package.mk"
 echo "kernel flavour '$LINUX': $PKG_VERSION"
 echo "source $PKG_URL"
+
+# LibreELEC builds its kernel with its own GCC. Modules from a different major
+# version usually load fine, but compiler-dependent config options can differ.
+LE_GCC=$(sed -n 's/^PKG_VERSION="\([0-9]*\)\..*/\1/p' "$LE/packages/lang/gcc/package.mk" | head -1)
+MY_GCC=$(${CROSS_COMPILE}gcc -dumpversion | cut -d. -f1)
+if [ -n "$LE_GCC" ] && [ "$LE_GCC" != "$MY_GCC" ]; then
+  echo "WARNING: LibreELEC '$REF' uses GCC $LE_GCC, this build uses GCC $MY_GCC (${CROSS_COMPILE}gcc)."
+  echo "         Set CROSS_COMPILE to a GCC $LE_GCC cross compiler for a closer match, and after"
+  echo "         updating, rebuild with --config from the box (see README) and re-stage."
+fi
 
 # ---------------------------------------------------------------- kernel tree
 case "$PKG_URL" in *.tar.xz) EXT=tar.xz ;; *.tar.gz) EXT=tar.gz ;; *) die "unexpected kernel archive type: $PKG_URL" ;; esac
@@ -198,6 +214,11 @@ if needs_radio_idx_backport; then
     "$B/ssv6051/smac/dev.c"
   echo "applied radio_idx backport"
 fi
+# Kernel 7.x no longer provides strncpy(). The four calls copy NUL-terminated paths
+# into a zeroed struct, so strscpy() (available since 4.3) is a drop-in replacement.
+sed -i -e 's/\bstrncpy(/strscpy(/' -e 's/sizeof(\(sh->cfg\.[a-z_]*\)) - 1)/sizeof(\1))/' \
+  "$B/ssv6051/smac/init.c"
+grep -q 'strncpy' -r "$B/ssv6051" --include=*.c && die "unexpected strncpy() left in the vendor driver"
 build_module "$B/ssv6051"
 cp "$B/ssv6051/ssv6051.ko" "$D/"
 # The vendor driver uses the same firmware image, looked up as /lib/firmware/ssv6051-sw.bin,
