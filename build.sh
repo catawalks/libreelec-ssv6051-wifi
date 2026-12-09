@@ -42,7 +42,7 @@ REF=""; USER_CONFIG=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --config) USER_CONFIG=$(readlink -f "$2"); shift 2 ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    -h|--help) sed -n '3,21p' "$0"; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) REF=$1; shift ;;
   esac
