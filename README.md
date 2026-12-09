@@ -11,7 +11,7 @@ kernel-overlay mechanism under `/storage`. The system image is not modified.
 
 | Driver | `ssv-switch.sh` name | Module | Mode | 12.2.1 (kernel 6.16)* | 13.0 beta (kernel 7.3)* |
 |---|---|---|---|---|---|
-| ssvwrap (default) | `ssvwrap` | `ssvwrap.ko` | 802.11n, 2.4 GHz | builds, not tested | ~20 down, ~18 up‡ |
+| ssvwrap (default) | `ssvwrap` | `ssvwrap.ko` | 802.11n, 2.4 GHz | ~18 down, ~17 up§ | ~20 down, ~18 up‡ |
 | Vendor-derived | `vendor` | `ssv6051.ko` | 802.11n, 2.4 GHz | ~19 down, ~20 up | ~15 down, ~18 up |
 | mac80211 rewrite | `fallback` | `ssv6xxx.ko` | 802.11b/g, 2.4 GHz | ~10 down, ~14 up | ~11 down, ~12 up† |
 
@@ -21,6 +21,9 @@ transfers bound to the Wi-Fi interface. Ethernet on the same box: ~75 Mbit/s.
 ‡ 2 of 8 downloads stalled at the start; over about an hour, 0 ping loss and
 no block-ack errors or disconnects. Box↔PC copies over SSH on the LAN ran at
 15–20 Mbit/s with no stalls.
+§ LAN copies over SSH to the box's Wi-Fi address (20 MB each way every
+2 minutes for an hour), so not directly comparable with the HTTP figures:
+34 of 34 rounds completed, slowest 13.5 Mbit/s, no stalls, 0 ping loss.
 
 ssvwrap is the default because it was the only driver still healthy after an
 hour on 13.0 beta: the vendor-derived driver degraded once after about 35
@@ -36,8 +39,9 @@ Tested on one X96 Mini (S905W, reported as "P281"):
   from the LibreELEC repository and staged before updating. After the update
   the box booted straight onto Wi-Fi with no further action. All three drivers
   were then cold-boot tested on 13.0 beta.
-- **ssvwrap** has only been run on 13.0 beta (kernel 7.3.4). It builds for
-  12.2.1 but has not been loaded there.
+- **ssvwrap** on 13.0 beta, and on 12.2.1 after going back from the beta
+  (`.nocompat` needed again). On 12.2.1 the pre-staged module loaded on the
+  first boot and joined Wi-Fi 15 s in; a one-hour soak followed (see above).
 
 Not yet tested: other boards, AP/hotspot mode and long soak runs.
 
@@ -166,9 +170,14 @@ To remove everything, delete those paths and reboot.
   Because the box answers LAN traffic over Wi-Fi when it is up, SSH to the
   Ethernet address went down too; unloading the module brought it back.
   Observed once, not yet repeated.
-- ssvwrap's idle encryption threads trigger kernel "hung task" warnings and
-  keep the load average near 5 while the CPU is about 90% idle. This looks
-  cosmetic but has not been proven harmless.
+- ssvwrap's idle encryption threads sleep in uninterruptible state, so the
+  load average sits near 5 while the CPU is over 90% idle. The 13.0 beta
+  kernel has `CONFIG_DETECT_HUNG_TASK` on and logs "hung task" warnings for
+  them; 12.2.1 has it off and stays quiet. This looks cosmetic but has not been
+  proven harmless.
+- With Ethernet and Wi-Fi both up, 12.2.1 sends LAN traffic out of Ethernet
+  and 13.0 beta out of Wi-Fi. Keep this in mind when measuring Wi-Fi from
+  another machine on the same network.
 - Updating from 12.x (device `AMLGX`) to 13.x (device `Amlogic`) needs
   `touch /storage/.update/.nocompat` before rebooting into the update, because
   LibreELEC renamed the device.
