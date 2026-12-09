@@ -9,20 +9,27 @@ itself. These scripts cross-compile two community drivers against the exact
 kernel of a given LibreELEC release and install them through LibreELEC's
 kernel-overlay mechanism under `/storage`. The system image is not modified.
 
-| Driver | Module | Mode | Measured on an X96 Mini* |
-|---|---|---|---|
-| Vendor-derived (default) | `ssv6051.ko` | 802.11n, 2.4 GHz | ~19 Mbit/s down, ~20 Mbit/s up |
-| mac80211 rewrite (fallback) | `ssv6xxx.ko` | 802.11b/g, 2.4 GHz | ~10 Mbit/s down, ~14 Mbit/s up |
+| Driver | Module | Mode | 12.2.1 (kernel 6.16)* | 13.0 beta (kernel 7.3)* |
+|---|---|---|---|---|
+| Vendor-derived (default) | `ssv6051.ko` | 802.11n, 2.4 GHz | ~19 down, ~20 up | ~15 down, ~18 up |
+| mac80211 rewrite (fallback) | `ssv6xxx.ko` | 802.11b/g, 2.4 GHz | ~10 down, ~14 up | ~11 down, ~12 up† |
 
-\* LibreELEC 12.2.1 (kernel 6.16.0-rc3), signal about -30 dBm, short HTTP
+\* Mbit/s, measured on an X96 Mini with signal about -30 dBm, using short HTTP
 transfers bound to the Wi-Fi interface. Ethernet on the same box: ~75 Mbit/s.
+† Median of the transfers that did not stall; see Known limitations.
 
 ## Status
 
-Tested on one X96 Mini (S905W, reported as "P281") with LibreELEC 12.2.1:
-both drivers load at boot, auto-join a saved WPA2 network and survive reboots.
-Not yet tested: other boards, other LibreELEC releases, AP/hotspot mode, long
-soak runs, and an actual LibreELEC version update using a pre-staged module.
+Tested on one X96 Mini (S905W, reported as "P281"):
+
+- **LibreELEC 12.2.1:** both drivers load at boot, auto-join a saved WPA2
+  network and survive reboots.
+- **Update 12.2.1 → 13.0 beta (12.95.1):** modules for kernel 7.3.4 were built
+  from the LibreELEC repository and staged before updating. After the update
+  the box booted straight onto Wi-Fi with no further action. Both drivers were
+  then cold-boot tested on 13.0 beta.
+
+Not yet tested: other boards, AP/hotspot mode and long soak runs.
 
 ## Requirements
 
@@ -133,11 +140,13 @@ To remove everything, delete those paths and reboot.
 ## Known limitations
 
 - 2.4 GHz only; the chip has no 5 GHz radio.
-- The vendor driver occasionally stalls a single transfer for around 30
-  seconds (seen twice in about 25 test transfers); the next one runs at full
-  speed. Not investigated yet.
-- LibreELEC 13 (tested as the 12.95.1 beta, kernel 7.3.4): both drivers
-  compile, but they have not been run on a box with that release.
+- Single transfers occasionally stall for 30–70 seconds before completing,
+  and the next one runs at full speed. Seen with both drivers (vendor driver
+  twice in about 25 transfers on 12.2.1; fallback driver three times in 8 on
+  13.0 beta), on a busy 2.4 GHz channel. The cause is not known yet.
+- Updating from 12.x (device `AMLGX`) to 13.x (device `Amlogic`) needs
+  `touch /storage/.update/.nocompat` before rebooting into the update, because
+  LibreELEC renamed the device.
 - With `stage.sh` the symbol check only runs when a staged module matches the
   running kernel. A module pre-staged for a future kernel is first exercised on
   the boot after the update, so keep Ethernet available for that boot.
